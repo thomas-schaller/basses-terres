@@ -11,11 +11,13 @@ h1{font:clamp(35px,6vw,65px)/1 Georgia,serif;margin:0 0 7px;letter-spacing:-.04e
 .primary{color:#241b10;background:var(--gold);border-color:#f5cf88;font-weight:700}.primary:hover{background:#f5cf88}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:16px;align-items:start}.panel{background:var(--panel);border:1px solid var(--edge);border-radius:9px;overflow:hidden}.bar{padding:10px 13px;justify-content:space-between}.map{position:relative;background:#354d30}canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair;touch-action:manipulation}.legend{padding:9px 13px;font-size:12px;color:var(--muted);gap:13px}.legend i{display:inline-block;width:10px;height:10px;margin-right:5px;border:1px solid #ffffff44}
 aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}.actions button{text-align:left;font-size:13px}.actions button[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:#443924}kbd{color:var(--muted);font:11px monospace;margin-right:5px}.small{font-size:13px;line-height:1.45}.hint{min-height:40px;margin-top:8px}.pack{padding-top:10px;margin-top:9px;border-top:1px solid var(--edge)}.skills{display:grid;gap:7px}.skill{display:grid;grid-template-columns:65px 1fr 38px;align-items:center;gap:6px;font-size:12px}.skill span:last-child{text-align:right}progress{width:100%;height:8px;accent-color:var(--gold)}.log{margin:0;padding:0;list-style:none;display:grid;gap:5px}.log li:first-child{color:var(--ink)}.pad{gap:4px}.pad button{padding:4px 9px}.weather{color:var(--gold);font:600 13px monospace}.target{font-size:13px;color:var(--muted)}.save{font-size:12px;color:var(--muted)}
+dialog{max-width:min(420px,calc(100% - 24px));padding:20px;background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:9px}
+dialog::backdrop{background:#101612b8}dialog .row{justify-content:flex-end;margin-top:16px}
 @media(max-width:850px){.layout{grid-template-columns:1fr}aside{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}}
 @media(max-width:520px){main{padding:18px 10px}.bar{gap:6px}.legend{gap:8px}}
 </style>
 <main>
-<header><div><h1>Les Basses-Terres</h1><p>Une vallée qui change au fil de tes gestes et des saisons.</p></div><div class="row"><span id="save" class="save"></span><button id="next" class="primary">Passer au jour suivant</button></div></header>
+<header><div><h1>Les Basses-Terres</h1><p>Une vallée qui change au fil de tes gestes et des saisons.</p></div><div class="row"><span id="save" class="save"></span><button id="reset-world">Réinitialiser le monde</button><button id="next" class="primary">Passer au jour suivant</button></div></header>
 <div class="layout">
 <div class="panel">
 <div class="row bar"><span id="weather" class="weather"></span><span id="target" class="target"></span></div>
@@ -29,6 +31,13 @@ aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-temp
 <section class="panel"><h2>Journal</h2><ul id="log" class="log small" aria-live="polite"></ul></section>
 </aside>
 </div>
+<dialog id="reset-dialog" aria-labelledby="reset-title" aria-describedby="reset-description">
+<form method="dialog">
+<h2 id="reset-title">Réinitialiser le monde ?</h2>
+<p id="reset-description">La partie sauvegardée dans ce navigateur sera remplacée. Le terrain, l’inventaire et les compétences reviendront à leur état initial au jour 1.</p>
+<div class="row"><button value="cancel" autofocus>Annuler</button><button class="primary" value="reset">Réinitialiser</button></div>
+</form>
+</dialog>
 </main>
 <script>
 'use strict';
@@ -488,6 +497,18 @@ for(const material of materials)$('fill-material').add(new Option(material,mater
 $('fill-material').onchange=e=>{s.fillMaterial=e.target.value;update();};
 $('weapon').onchange=e=>{s.weapon=Number(e.target.value);s.mode=5;update();};
 $('next').onclick=nextDay;
+const resetDialog=$('reset-dialog');
+$('reset-world').onclick=()=>{
+ resetDialog.returnValue='';
+ resetDialog.showModal();
+};
+resetDialog.addEventListener('close',()=>{
+ if(resetDialog.returnValue!=='reset')return;
+ s=fresh();
+ hover=null;
+ saveAllowed=true;
+ update();
+});
 $('act').onclick=()=>act();
 $('down').onclick=()=>changeLayer(1);
 $('up').onclick=()=>changeLayer(-1);
@@ -503,7 +524,7 @@ canvas.addEventListener('pointerleave',()=>{hover=null;refresh();});
 canvas.addEventListener('click',e=>{const p=pointAt(e);hover=p;act(p);});
 const keys={arrowup:[0,-1],z:[0,-1],w:[0,-1],arrowdown:[0,1],s:[0,1],arrowleft:[-1,0],q:[-1,0],a:[-1,0],arrowright:[1,0],d:[1,0]};
 document.addEventListener('keydown',e=>{
- if(e.ctrlKey||e.altKey||e.metaKey||e.target.matches('select,input,textarea')||(e.key===' '&&e.target.matches('button')))return;
+ if(resetDialog.open||e.ctrlKey||e.altKey||e.metaKey||e.target.matches('select,input,textarea')||(e.key===' '&&e.target.matches('button')))return;
  const k=e.key.toLowerCase(),dir=Object.hasOwn(keys,k)&&keys[k];
  if(dir){e.preventDefault();move(...dir);}
  else if(k===' '){e.preventDefault();if(!e.repeat)act();}
