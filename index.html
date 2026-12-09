@@ -7,7 +7,7 @@
 :root{color-scheme:dark;--bg:#141b16;--panel:#1e2820;--edge:#374639;--ink:#f2e8cc;--muted:#aab8a3;--gold:#e4b96e}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#233328,var(--bg) 58%);color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
 main{max-width:1250px;margin:auto;padding:30px 24px}header,.row,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:22px}
-h1{font:clamp(35px,6vw,65px)/1 Georgia,serif;margin:0 0 7px;letter-spacing:-.04em}p{margin:0;color:var(--muted)}h2{font:20px Georgia,serif;margin:0 0 11px}button,select{font:inherit;color:inherit;background:#27352a;border:1px solid #495a48;border-radius:6px;padding:8px 11px;cursor:pointer}button:hover,select:hover{background:#374a39}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+h1{font:clamp(35px,6vw,65px)/1 Georgia,serif;margin:0 0 7px;letter-spacing:-.04em}p{margin:0;color:var(--muted)}h2{font:20px Georgia,serif;margin:0 0 11px}button,select{font:inherit;color:inherit;background:#27352a;border:1px solid #495a48;border-radius:6px;padding:8px 11px;cursor:pointer}button:disabled{opacity:.48;cursor:default}button:hover:not(:disabled),select:hover{background:#374a39}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .primary{color:#241b10;background:var(--gold);border-color:#f5cf88;font-weight:700}.primary:hover{background:#f5cf88}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:16px;align-items:start}.panel{background:var(--panel);border:1px solid var(--edge);border-radius:9px;overflow:hidden}.bar{padding:10px 13px;justify-content:space-between}.map{position:relative;background:#354d30}canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair;touch-action:manipulation}.legend{padding:9px 13px;font-size:12px;color:var(--muted);gap:13px}.legend i{display:inline-block;width:10px;height:10px;margin-right:5px;border:1px solid #ffffff44}
 aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}.actions button{text-align:left;font-size:13px}.actions button[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:#443924}kbd{color:var(--muted);font:11px monospace;margin-right:5px}.small{font-size:13px;line-height:1.45}.hint{min-height:40px;margin-top:8px}.pack{padding-top:10px;margin-top:9px;border-top:1px solid var(--edge)}.skills{display:grid;gap:7px}.skill{display:grid;grid-template-columns:65px 1fr 38px;align-items:center;gap:6px;font-size:12px}.skill span:last-child{text-align:right}progress{width:100%;height:8px;accent-color:var(--gold)}.log{margin:0;padding:0;list-style:none;display:grid;gap:5px}.log li:first-child{color:var(--ink)}.pad{gap:4px}.pad button{padding:4px 9px}.weather{color:var(--gold);font:600 13px monospace}.target{font-size:13px;color:var(--muted)}.save{font-size:12px;color:var(--muted)}
@@ -21,7 +21,7 @@ aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-temp
 <div class="row bar"><span id="weather" class="weather"></span><span id="target" class="target"></span></div>
 <div class="map"><canvas id="map" width="384" height="288" tabindex="0" aria-label="Carte de la vallée. Flèches ou ZQSD pour se déplacer. Espace pour agir devant toi."></canvas></div>
 <div class="legend"><span><i style="background:#647b45"></i>Terre</span><span><i style="background:#a2694d"></i>Argile</span><span><i style="background:#777d70"></i>Pierre</span><span><i style="background:#36754a"></i>Forêt</span><span><i style="background:#408396"></i>Eau</span><span><i style="background:#d1a153"></i>Mannequin</span></div>
-<div class="row bar"><p class="small">Flèches / ZQSD · Espace pour agir · Clic pour viser une case à portée</p><div class="row pad"><button data-move="0,-1" aria-label="Nord">↑</button><button data-move="-1,0" aria-label="Ouest">←</button><button data-move="0,1" aria-label="Sud">↓</button><button data-move="1,0" aria-label="Est">→</button><button id="act">Agir</button></div></div>
+<div class="row bar"><p class="small">Flèches / ZQSD · Espace pour agir · Clic pour viser une case à portée</p><div class="row pad"><button data-move="0,-1" aria-label="Nord">↑</button><button data-move="-1,0" aria-label="Ouest">←</button><button data-move="0,1" aria-label="Sud">↓</button><button data-move="1,0" aria-label="Est">→</button><button id="act">Agir</button><button id="down"><kbd>E</kbd>Descendre</button><button id="up"><kbd>R</kbd>Monter</button></div></div>
 </div>
 <aside>
 <section class="panel"><h2>Actions</h2><div id="actions" class="actions"></div><p id="hint" class="small hint"></p><p id="pack" class="small pack"></p></section>
@@ -34,6 +34,7 @@ aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-temp
 'use strict';
 const W=24,H=18,T=16, key='basses-terres-v1';
 const directions=[[0,-1],[1,0],[0,1],[-1,0]];
+const depthLimit=3, DIG=6, LADDER=7, ladderCost=2;
 const weapons=['Épée','Hache','Lance','Bouclier','Poings'];
 const modes=[
  ['Couper','Abats un arbre voisin pour récupérer du bois et un gland.'],
@@ -41,7 +42,9 @@ const modes=[
  ['Semer','Sème sur une parcelle cultivée.'],
  ['Planter','Plante un gland sur une case de terre libre.'],
  ['Récolter','Récolte une culture mûre et récupère des graines.'],
- ['Combat','Entraîne la technique choisie sur le mannequin. La lance porte à deux cases en ligne droite.']
+ ['Combat','Entraîne la technique choisie sur le mannequin. La lance porte à deux cases en ligne droite.'],
+ ['Creuser','Creuse un mur voisin pour ouvrir un tunnel. Sur un sol libre, creuse une fois pour une pente, deux fois pour un trou.'],
+ ['Poser une échelle','Pose une échelle sur un trou voisin pour 2 bois.']
 ];
 const soil={terre:['#647b45','#71864b','#50683e'],argile:['#a2694d','#b77957','#855541'],pierre:['#777d70','#929385','#62685f']};
 const $=id=>document.getElementById(id);
@@ -51,6 +54,16 @@ const riverX=y=>16+Math.round(1.7*Math.sin(y*.42));
 const distance=(a,b)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
 const dummy={x:11,y:9};
 const inMap=(x,y)=>x>=0&&y>=0&&x<W&&y<H;
+function addLayers(state){
+ state.player.z??=0;
+ state.underground??=Array.from({length:depthLimit},(_,depth)=>
+  state.tiles.map((_,i)=>({
+   ground:depth===0&&noise(i%W,Math.floor(i/W),32)<.4?'argile':'pierre',
+   solid:true
+  }))
+ );
+ return state;
+}
 function fresh(){
  const tiles=Array.from({length:W*H},(_,i)=>{
   const x=i%W,y=Math.floor(i/W), bank=Math.abs(x-riverX(y));
@@ -62,14 +75,66 @@ function fresh(){
  });
  tiles[8*W+8].tree=true;
  tiles[8*W+8].ground='terre';
- return {tiles,player:{x:8,y:9,dx:0,dy:-1},day:1,wood:0,seeds:6,acorns:2,harvest:0,xp:[0,0,0,0,0],weapon:0,mode:0,log:['L’arbre au nord de toi peut être coupé.']};
+ return addLayers({tiles,player:{x:8,y:9,dx:0,dy:-1},day:1,wood:0,seeds:6,acorns:2,harvest:0,xp:[0,0,0,0,0],weapon:0,mode:0,log:['L’arbre au nord de toi peut être coupé.']});
 }
 function load(){
- try{const saved=JSON.parse(localStorage.getItem(key));if(saved?.tiles?.length===W*H)return saved;}catch{}
+ try{const saved=JSON.parse(localStorage.getItem(key));if(saved?.tiles?.length===W*H)return addLayers(saved);}catch{}
  return fresh();
 }
 let s=load(),hover=null,saveAllowed=true;
-const tile=(x,y)=>inMap(x,y)?s.tiles[y*W+x]:null;
+function tile(x,y,z=s.player.z){
+ if(!inMap(x,y)||z<0||z>depthLimit)return null;
+ return (z===0?s.tiles:s.underground[z-1])[y*W+x];
+}
+const isDummy=(x,y)=>s.player.z===0&&x===dummy.x&&y===dummy.y;
+const hasPassage=t=>t?.opening==='slope'||t?.ladder===true;
+function canWalk(t){
+ return t&&!t.solid&&!t.river&&!(t.water>=2)&&!t.tree&&(t.opening!=='hole'||t.ladder);
+}
+function verticalDestination(dz){
+ const {x,y,z}=s.player;
+ const top=tile(x,y,Math.min(z,z+dz));
+ const bottom=tile(x,y,Math.max(z,z+dz));
+ const destination=dz>0?bottom:top;
+ return hasPassage(top)&&bottom&&!bottom.solid&&canWalk(destination)?destination:null;
+}
+function changeLayer(dz){
+ if(!verticalDestination(dz)){
+  say('Place-toi sur une pente ou une échelle qui mène dans cette direction.');
+ }else{
+  s.player.z+=dz;
+  hover=null;
+  say(s.player.z===0?'Retour à la surface.':'Tu arrives à la couche −'+s.player.z+'.');
+ }
+ update();
+}
+function dig(t,x,y){
+ if(t.tree||t.plant)return 'Libère la case avant de creuser.';
+ if(t.solid){
+  t.solid=false;
+  return 'Tunnel ouvert dans la '+t.ground+'.';
+ }
+ if(t.opening==='hole')return 'Il y a déjà un trou ici.';
+ const below=tile(x,y,s.player.z+1);
+ if(!below)return 'Tu as atteint la couche la plus profonde.';
+ if(below.opening==='hole'&&!below.ladder)return 'Le sol de la couche inférieure est déjà ouvert sur un trou.';
+ if(t.opening==='slope'){
+  if(tile(x,y,s.player.z-1)?.opening)return 'Cette pente sert aussi de palier. Creuse un trou sur une case voisine.';
+  t.opening='hole';
+  return 'Trou creusé. Pose une échelle pour rétablir le passage.';
+ }
+ t.tilled=false;
+ t.opening='slope';
+ below.solid=false;
+ return 'Pente creusée. Avance dessus et appuie sur E pour descendre.';
+}
+function placeLadder(t){
+ if(t.opening!=='hole'||t.ladder)return 'Vise un trou sans échelle.';
+ if(s.wood<ladderCost)return 'Il te faut '+ladderCost+' bois pour poser une échelle.';
+ s.wood-=ladderCost;
+ t.ladder=true;
+ return 'Échelle posée. Avance dessus et utilise E ou R pour changer de couche.';
+}
 const currentTarget=()=>({x:s.player.x+s.player.dx,y:s.player.y+s.player.dy});
 const rain=()=>[2,3,6].includes((s.day-1)%7+1);
 const level=i=>1+Math.floor(s.xp[i]/4);
@@ -82,7 +147,7 @@ function move(dx,dy){
  const p=s.player;
  p.dx=dx;p.dy=dy;hover=null;
  const x=p.x+dx,y=p.y+dy,t=tile(x,y);
- if(t&&!t.river&&t.water<2&&!t.tree&&distance({x,y},dummy)>0){p.x=x;p.y=y;}
+ if(canWalk(t)&&!isDummy(x,y)){p.x=x;p.y=y;}
  update();
 }
 function practice(){
@@ -99,13 +164,19 @@ function act(point=currentTarget()){
  }
  if(range===2){
   const mid=tile((s.player.x+x)/2,(s.player.y+y)/2);
-  if(mid.tree){say('Un arbre bloque la lance.');update();return;}
+  if(s.player.z===0&&mid.tree){say('Un arbre bloque la lance.');update();return;}
  }
  let message;
  if(s.mode===5){
-  message=distance(point,dummy)===0?practice():'Vise le mannequin pour t’entraîner.';
- }else if(distance(point,dummy)===0||t.river||t.water>=1){
+  message=isDummy(x,y)?practice():'Vise le mannequin à la surface pour t’entraîner.';
+ }else if(isDummy(x,y)||t.river||t.water>=1){
   message='Cette case est occupée ou inondée.';
+ }else if(s.mode===DIG){
+  message=dig(t,x,y);
+ }else if(s.mode===LADDER){
+  message=placeLadder(t);
+ }else if(s.player.z>0||t.opening){
+  message='Choisis une case de surface sans ouverture.';
  }else if(s.mode===0){
   if(t.tree){t.tree=false;s.wood+=2;s.acorns++;message='Arbre abattu · +2 bois, +1 gland.';}
   else message='Il n’y a pas d’arbre ici.';
@@ -130,16 +201,16 @@ function nextDay(){
  const wet=rain();
  let puddles=0,mature=0;
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-  const t=tile(x,y);
-  if(t.river)continue;
-  const drains=directions.some(([dx,dy])=>{const n=tile(x+dx,y+dy);return !n||n.elevation<t.elevation;});
+  const t=tile(x,y,0);
+  if(t.river||t.opening)continue;
+  const drains=directions.some(([dx,dy])=>{const n=tile(x+dx,y+dy,0);return !n||n.opening||n.elevation<t.elevation;});
   t.water=wet&&!drains&&!t.tree?Math.min(2,t.water+1):Math.max(0,t.water-1);
   if(t.water)puddles++;
   if(!t.plant||t.water)continue;
   if(t.plant.kind==='crop'){
    if(t.plant.growth<3&&++t.plant.growth===3)mature++;
   }else if(++t.plant.growth>=5){
-   if(s.player.x===x&&s.player.y===y){t.plant.growth=4;continue;}
+   if(s.player.z===0&&s.player.x===x&&s.player.y===y){t.plant.growth=4;continue;}
    t.plant=null;t.tree=true;mature++;
   }
  }
@@ -148,10 +219,35 @@ function nextDay(){
  update();
 }
 function rect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(x,y,w,h);}
+function drawPassage(t,x,y,a,b){
+ if(t.opening){
+  rect(a+2,b+2,12,12,'#201b1a');
+  rect(a+3,b+3,10,2,'#9b7955');
+  if(t.opening==='slope'){
+   for(let i=0;i<4;i++)rect(a+3+i,b+4+i*2,10-i*2,2,['#b68d5b','#9b744e','#795537','#614230'][i]);
+  }
+ }
+ if(t.ladder||tile(x,y,s.player.z-1)?.ladder){
+  rect(a+5,b+3,1,10,'#b3834d');rect(a+10,b+3,1,10,'#b3834d');
+  for(let i=4;i<13;i+=3)rect(a+5,b+i,6,1,'#e1ba7d');
+ }else if(hasPassage(tile(x,y,s.player.z-1))){
+  rect(a+7,b+2,2,4,'#e4b96e');rect(a+6,b+3,4,1,'#e4b96e');
+ }
+}
 function draw(){
  const focus=hover||currentTarget();
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
   const t=tile(x,y),a=x*T,b=y*T,c=soil[t.ground];
+  if(s.player.z>0){
+   rect(a,b,T,T,t.solid?'#222220':t.ground==='argile'?'#76523f':'#56564e');
+   for(let i=0;i<5;i++){
+    const u=Math.floor(noise(x,y,i+33)*13),v=Math.floor(noise(y,x,i+43)*14);
+    rect(a+u,b+v,3,1,t.solid?'#2f2c29':c[i%2+1]);
+   }
+   rect(a,b+15,T,1,'#161613');
+   drawPassage(t,x,y,a,b);
+   continue;
+  }
   rect(a,b,T,T,c[noise(x,y,4)>.82?1:0]);
   for(let i=0;i<6;i++){
    const u=1+Math.floor(noise(x,y,i+5)*13),v=1+Math.floor(noise(y,x,i+17)*13);
@@ -188,16 +284,19 @@ function draw(){
    rect(a+2,b+5,9,5,'#326245');rect(a+5,b+2,7,8,'#3b7549');
    rect(a+5,b+3,5,3,'#519158');rect(a+4,b+6,3,2,'#458455');rect(a+10,b+6,3,4,'#316044');
   }
+  if(t.opening)drawPassage(t,x,y,a,b);
  }
- const dX=dummy.x*T,dY=dummy.y*T;
- rect(dX+3,dY+13,11,2,'#334633');rect(dX+7,dY+4,2,10,'#694631');rect(dX+2,dY+5,12,2,'#b5864d');
- rect(dX+5,dY+5,6,6,'#d1a153');rect(dX+6,dY+6,4,4,'#af6848');rect(dX+7,dY+7,2,2,'#f2ce7e');
- rect(dX+6,dY+2,4,3,'#e0bd79');
+ if(s.player.z===0){
+  const dX=dummy.x*T,dY=dummy.y*T;
+  rect(dX+3,dY+13,11,2,'#334633');rect(dX+7,dY+4,2,10,'#694631');rect(dX+2,dY+5,12,2,'#b5864d');
+  rect(dX+5,dY+5,6,6,'#d1a153');rect(dX+6,dY+6,4,4,'#af6848');rect(dX+7,dY+7,2,2,'#f2ce7e');
+  rect(dX+6,dY+2,4,3,'#e0bd79');
+ }
  const {x,y}=s.player,a=x*T,b=y*T;
  rect(a+3,b+13,11,2,'#26392c');rect(a+4,b+11,8,3,'#382b2b');rect(a+4,b+6,9,6,'#793e43');
  rect(a+5,b+6,7,5,'#b35b53');rect(a+6,b+3,5,4,'#e8b689');rect(a+5,b+2,7,2,'#43302e');
  rect(a+6,b+1,5,1,'#43302e');rect(a+4,b+7,2,4,'#d49066');rect(a+7,b+10,5,1,'#e3b46d');
- if(rain())for(let i=0;i<53;i++){
+ if(s.player.z===0&&rain())for(let i=0;i<53;i++){
   const rx=Math.floor(noise(i,s.day,51)*382),ry=Math.floor(noise(i,s.day,82)*285);
   rect(rx+1,ry,1,2,'#c4e0e55e');rect(rx,ry+2,1,1,'#c4e0e55e');
  }
@@ -207,10 +306,12 @@ function draw(){
 }
 function refresh(){
  draw();
- $('weather').textContent='JOUR '+s.day+' · '+(rain()?'PLUIE':'CIEL CLAIR');
+ $('weather').textContent='JOUR '+s.day+' · '+(s.player.z?'COUCHE −'+s.player.z:'SURFACE · '+(rain()?'PLUIE':'CIEL CLAIR'));
  const {x,y}=hover||currentTarget(), t=tile(x,y);
- const surface=t?.river?'Rivière':t?.water?'Eau stagnante':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
- $('target').textContent=t?x+1+' / '+(y+1)+' · '+(distance({x,y},dummy)===0?'Mannequin':t.ground+(surface?' · '+surface:'')+' · alt. '+t.elevation):'Bord de la carte';
+ const surface=t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':t?.river?'Rivière':t?.water?'Eau stagnante':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
+ $('target').textContent=t?x+1+' / '+(y+1)+' · '+(isDummy(x,y)?'Mannequin':t.ground+(surface?' · '+surface:'')+(s.player.z===0?' · alt. '+t.elevation:'')):'Bord de la carte';
+ $('down').disabled=!verticalDestination(1);
+ $('up').disabled=!verticalDestination(-1);
  $('hint').textContent=modes[s.mode][1];
  $('pack').textContent='Bois '+s.wood+' · Graines '+s.seeds+' · Glands '+s.acorns+' · Récoltes '+s.harvest;
  $('save').textContent=saveAllowed?'Sauvegarde locale':'Stockage indisponible';
@@ -235,6 +336,8 @@ const skillRows=weapons.map((name,i)=>{
 $('weapon').onchange=e=>{s.weapon=Number(e.target.value);s.mode=5;update();};
 $('next').onclick=nextDay;
 $('act').onclick=()=>act();
+$('down').onclick=()=>changeLayer(1);
+$('up').onclick=()=>changeLayer(-1);
 for(const button of document.querySelectorAll('[data-move]')){
  button.onclick=()=>move(...button.dataset.move.split(',').map(Number));
 }
@@ -251,7 +354,8 @@ document.addEventListener('keydown',e=>{
  const k=e.key.toLowerCase(),dir=Object.hasOwn(keys,k)&&keys[k];
  if(dir){e.preventDefault();move(...dir);}
  else if(k===' '){e.preventDefault();if(!e.repeat)act();}
- else if(/^[1-6]$/.test(k)){s.mode=Number(k)-1;update();}
+ else if((k==='e'||k==='r')&&!e.repeat){changeLayer(k==='e'?1:-1);}
+ else if(/^[1-8]$/.test(k)){s.mode=Number(k)-1;update();}
 });
 update();
 </script>
