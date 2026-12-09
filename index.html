@@ -53,7 +53,7 @@ const modes=[
  ['Planter','Plante un gland sur une case de terre libre.'],
  ['Récolter','Récolte une culture mûre et récupère des graines.'],
  ['Combat','Entraîne la technique choisie sur le mannequin. La lance porte à deux cases en ligne droite.'],
- ['Creuser','Sur un sol libre, creuse une fois pour une pente, deux fois pour un trou. Sous terre, un mur devient une pente au premier coup. Creuse encore pour ouvrir la galerie ou déblayer la terre éboulée.'],
+ ['Creuser','Sur un sol libre, creuse une fois pour une pente, deux fois pour un trou. Sous terre, un mur devient une pente qui permet de monter si le débouché est libre. Creuse encore pour ouvrir la galerie ou déblayer la terre éboulée.'],
  ['Poser une échelle','Pose une échelle sur un trou voisin pour 2 bois.'],
  ['Remblayer','Utilise une unité pour transformer un trou en pente, puis une autre pour remettre la case à niveau.']
 ];
@@ -116,11 +116,18 @@ const hasPassage=t=>t?.opening==='slope'||t?.ladder===true;
 function canWalk(t,z){
  return t&&(!t.solid||t.carvedSlope)&&!t.debris&&!t.tree&&(t.opening!=='hole'||t.ladder)&&(z>0||hasPassage(t)||!(t.water>=2));
 }
+function carvedPassage(x,y,upperZ){
+ const upper=tile(x,y,upperZ), lower=tile(x,y,upperZ+1);
+ if(upperZ===0&&x===dummy.x&&y===dummy.y)return false;
+ return Boolean(lower?.carvedSlope&&canWalk(upper,upperZ)&&canWalk(lower,upperZ+1));
+}
 function verticalDestination(dz){
  const {x,y,z}=s.player;
- const top=tile(x,y,Math.min(z,z+dz));
+ const upperZ=Math.min(z,z+dz);
+ const top=tile(x,y,upperZ);
  const bottom=tile(x,y,Math.max(z,z+dz));
  const destination=dz>0?bottom:top;
+ if(carvedPassage(x,y,upperZ))return destination;
  return hasPassage(top)&&bottom&&!bottom.solid&&!bottom.debris&&canWalk(destination,z+dz)?destination:null;
 }
 function changeLayer(dz){
@@ -157,7 +164,10 @@ function dig(t,x,y){
  if(t.solid){
   if(!t.carvedSlope){
    t.carvedSlope=true;
-   return collected(t.ground,'Mur taillé en pente. Creuse encore pour ouvrir la galerie.');
+   const message=carvedPassage(x,y,s.player.z-1)
+    ? 'Mur taillé en pente. Avance dessus et appuie sur R pour monter.'
+    : 'Mur taillé en pente. Le débouché au-dessus est bloqué.';
+   return collected(t.ground,message);
   }
   delete t.carvedSlope;
   t.solid=false;
@@ -382,6 +392,15 @@ function drawPassage(t,x,y,a,b){
   rect(a+7,b+2,2,4,'#e4b96e');rect(a+6,b+3,4,1,'#e4b96e');
  }
 }
+function drawCarvedPassage(x,y,a,b){
+ const z=s.player.z;
+ const color='#f4d087';
+ if(carvedPassage(x,y,z-1)){
+  rect(a+3,b+3,1,5,color);rect(a+2,b+4,3,1,color);
+ }else if(carvedPassage(x,y,z)){
+  rect(a+12,b+8,1,5,color);rect(a+11,b+11,3,1,color);
+ }
+}
 function draw(){
  const focus=hover||currentTarget();
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
@@ -404,6 +423,7 @@ function draw(){
     }
    }else if(!t.solid)drawWater(t,a,b);
    drawPassage(t,x,y,a,b);
+   drawCarvedPassage(x,y,a,b);
    continue;
   }
   rect(a,b,T,T,c[noise(x,y,4)>.82?1:0]);
@@ -438,6 +458,7 @@ function draw(){
    rect(a+5,b+3,5,3,'#519158');rect(a+4,b+6,3,2,'#458455');rect(a+10,b+6,3,4,'#316044');
   }
   if(t.opening)drawPassage(t,x,y,a,b);
+  drawCarvedPassage(x,y,a,b);
  }
  if(s.player.z===0){
   const dX=dummy.x*T,dY=dummy.y*T;
@@ -461,7 +482,7 @@ function refresh(){
  draw();
  $('weather').textContent='JOUR '+s.day+' · '+(s.player.z?'COUCHE −'+s.player.z:'SURFACE · '+(rain()?'PLUIE':'CIEL CLAIR')+' · RIVIÈRE : '+riverLabel());
  const {x,y}=hover||currentTarget(), t=tile(x,y);
- const surface=t?.debris?'Galerie bouchée · '+t.debris:t?.carvedSlope?'Pente taillée':t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':t?.river?'Lit de la rivière':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
+ const surface=t?.debris?'Galerie bouchée · '+t.debris:t?.carvedSlope?(carvedPassage(x,y,s.player.z-1)?'Pente vers le haut':'Pente · débouché bloqué'):t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':carvedPassage(x,y,s.player.z)?'Pente vers le bas':t?.river?'Lit de la rivière':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
  $('target').textContent=t?x+1+' / '+(y+1)+' · '+(isDummy(x,y)?'Mannequin':t.ground+(surface?' · '+surface:'')+(t.water?' · '+(isOpen(t)?'Eau':'Humidité')+' '+t.water+'/2':'')+(s.player.z===0?' · alt. '+t.elevation:'')):'Bord de la carte';
  $('down').disabled=!verticalDestination(1);
  $('up').disabled=!verticalDestination(-1);
