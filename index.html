@@ -24,7 +24,7 @@ aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-temp
 <div class="row bar"><p class="small">Flèches / ZQSD · Espace pour agir · Clic pour viser une case à portée</p><div class="row pad"><button data-move="0,-1" aria-label="Nord">↑</button><button data-move="-1,0" aria-label="Ouest">←</button><button data-move="0,1" aria-label="Sud">↓</button><button data-move="1,0" aria-label="Est">→</button><button id="act">Agir</button><button id="down"><kbd>E</kbd>Descendre</button><button id="up"><kbd>R</kbd>Monter</button></div></div>
 </div>
 <aside>
-<section class="panel"><h2>Actions</h2><div id="actions" class="actions"></div><p id="hint" class="small hint"></p><p id="pack" class="small pack"></p></section>
+<section class="panel"><h2>Actions</h2><div id="actions" class="actions"></div><p id="hint" class="small hint"></p><div id="fill-controls" hidden><label class="row small" for="fill-material">Matériau <select id="fill-material"></select></label></div><p id="pack" class="small pack"></p><p id="materials" class="small"></p></section>
 <section class="panel"><h2>Entraînement</h2><label class="row small" for="weapon">Technique <select id="weapon"></select></label><div id="skills" class="skills pack"></div></section>
 <section class="panel"><h2>Journal</h2><ul id="log" class="log small" aria-live="polite"></ul></section>
 </aside>
@@ -35,7 +35,7 @@ aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-temp
 const W=24,H=18,T=16, key='basses-terres-v1';
 const directions=[[0,-1],[1,0],[0,1],[-1,0]];
 const infiltrationDays={terre:1,argile:3,pierre:Infinity};
-const depthLimit=3, DIG=6, LADDER=7, ladderCost=2;
+const depthLimit=3, DIG=6, LADDER=7, FILL=8, ladderCost=2;
 const weapons=['Épée','Hache','Lance','Bouclier','Poings'];
 const modes=[
  ['Couper','Abats un arbre voisin pour récupérer du bois et un gland.'],
@@ -45,9 +45,11 @@ const modes=[
  ['Récolter','Récolte une culture mûre et récupère des graines.'],
  ['Combat','Entraîne la technique choisie sur le mannequin. La lance porte à deux cases en ligne droite.'],
  ['Creuser','Sur un sol libre, creuse une fois pour une pente, deux fois pour un trou. Sous terre, un mur devient une pente au premier coup. Creuse encore pour ouvrir la galerie ou déblayer la terre éboulée.'],
- ['Poser une échelle','Pose une échelle sur un trou voisin pour 2 bois.']
+ ['Poser une échelle','Pose une échelle sur un trou voisin pour 2 bois.'],
+ ['Remblayer','Utilise une unité pour transformer un trou en pente, puis une autre pour remettre la case à niveau.']
 ];
 const soil={terre:['#647b45','#71864b','#50683e'],argile:['#a2694d','#b77957','#855541'],pierre:['#777d70','#929385','#62685f']};
+const materials=Object.keys(soil);
 const $=id=>document.getElementById(id);
 const canvas=$('map'), ctx=canvas.getContext('2d');
 const noise=(x,y,n=0)=>((Math.imul(x+11,374761393)^Math.imul(y+17,668265263)^Math.imul(n+23,1274126177))>>>0)%997/997;
@@ -57,6 +59,8 @@ const dummy={x:11,y:9};
 const inMap=(x,y)=>x>=0&&y>=0&&x<W&&y<H;
 function addLayers(state){
  state.player.z??=0;
+ state.materials??={terre:0,argile:0,pierre:0};
+ state.fillMaterial??='terre';
  state.underground??=Array.from({length:depthLimit},(_,depth)=>
   state.tiles.map((_,i)=>({
    ground:depth===0&&noise(i%W,Math.floor(i/W),32)<.4?'argile':'pierre',
@@ -129,10 +133,14 @@ function collapseRoof(roof,floor){
  floor.debris=roof.ground;
  return true;
 }
+function collected(material,message){
+ s.materials[material]++;
+ return message+' · +1 '+material;
+}
 function clearDebris(t){
  const material=t.debris;
  delete t.debris;
- return 'Déblayé : la '+material+' ne bouche plus la galerie.';
+ return collected(material,'Galerie déblayée.');
 }
 function dig(t,x,y){
  if(t.debris)return clearDebris(t);
@@ -140,16 +148,16 @@ function dig(t,x,y){
  if(t.solid){
   if(!t.carvedSlope){
    t.carvedSlope=true;
-   return 'Mur taillé en pente. Creuse encore pour ouvrir la galerie.';
+   return collected(t.ground,'Mur taillé en pente. Creuse encore pour ouvrir la galerie.');
   }
   delete t.carvedSlope;
   t.solid=false;
   const above=s.player.z-1;
   const underDummy=above===0&&x===dummy.x&&y===dummy.y;
   if(!underDummy&&collapseRoof(tile(x,y,above),t)){
-   return 'Tunnel ouvert. La terre est tombée : un trou s’est formé au-dessus et les gravats bouchent la galerie.';
+   return collected(t.ground,'La terre est tombée : un trou s’est formé au-dessus et les gravats bouchent la galerie.');
   }
-  return 'Tunnel ouvert dans la '+t.ground+'.';
+  return collected(t.ground,'Tunnel ouvert.');
  }
  const below=tile(x,y,s.player.z+1);
  if(t.opening&&below?.debris)return clearDebris(below);
@@ -159,13 +167,36 @@ function dig(t,x,y){
  if(t.opening==='slope'){
   if(tile(x,y,s.player.z-1)?.opening)return 'Cette pente sert aussi de palier. Creuse un trou sur une case voisine.';
   t.opening='hole';
-  return 'Trou creusé. Pose une échelle pour rétablir le passage.';
+  const material=t.rampFill||t.ground;
+  delete t.rampFill;
+  return collected(material,'Trou creusé. Pose une échelle pour rétablir le passage.');
  }
  t.tilled=false;
+ t.rampFill??=t.ground;
  t.opening='slope';
  below.solid=false;
  delete below.carvedSlope;
- return 'Pente creusée. Avance dessus et appuie sur E pour descendre.';
+ return collected(t.ground,'Pente creusée. Avance dessus et appuie sur E pour descendre.');
+}
+function backfill(t){
+ if(!t.opening)return 'Vise un trou ou une pente qui descend vers la couche inférieure.';
+ const material=s.fillMaterial;
+ if(!s.materials[material])return 'Tu n’as pas de '+material+' à utiliser.';
+ s.materials[material]--;
+ if(t.opening==='hole'){
+  t.opening='slope';
+  t.rampFill=material;
+  if(t.ladder){
+   delete t.ladder;
+   s.wood+=ladderCost;
+   return 'Pente remblayée · −1 '+material+' · Échelle démontée, +'+ladderCost+' bois.';
+  }
+  return 'Trou remblayé en pente · −1 '+material+'.';
+ }
+ t.rampFill??=t.ground;
+ delete t.opening;
+ t.ground=material;
+ return 'Case remise à niveau · −1 '+material+'.';
 }
 function placeLadder(t){
  if(t.opening!=='hole'||t.ladder)return 'Vise un trou sans échelle.';
@@ -215,6 +246,8 @@ function act(point=currentTarget()){
   message='Le mannequin occupe cette case.';
  }else if(s.mode===LADDER){
   message=placeLadder(t);
+ }else if(s.mode===FILL){
+  message=backfill(t);
  }else if(s.mode===DIG&&(s.player.z>0||!t.water||t.opening&&tile(x,y,1)?.debris)){
   message=dig(t,x,y);
  }else if(t.water>=1){
@@ -240,7 +273,7 @@ function act(point=currentTarget()){
  }else message='Il n’y a pas de culture mûre ici.';
  say(message);update();
 }
-function materialOf(t){return t.debris||t.ground;}
+function materialOf(t){return t.debris||(t.opening==='slope'&&t.rampFill)||t.ground;}
 function isOpen(t){return !t.solid&&!t.debris;}
 function transferWater(top,bottom,limit){
  const amount=Math.min(top.water||0,2-(bottom.water||0),limit);
@@ -329,7 +362,8 @@ function drawPassage(t,x,y,a,b){
   rect(a+2,b+2,12,12,'#201b1a');
   rect(a+3,b+3,10,2,'#9b7955');
   if(t.opening==='slope'){
-   for(let i=0;i<4;i++)rect(a+3+i,b+4+i*2,10-i*2,2,['#b68d5b','#9b744e','#795537','#614230'][i]);
+   const fill=t.rampFill&&soil[t.rampFill];
+   for(let i=0;i<4;i++)rect(a+3+i,b+4+i*2,10-i*2,2,fill?fill[i===0?1:i===3?2:0]:['#b68d5b','#9b744e','#795537','#614230'][i]);
   }
  }
  if(t.ladder||tile(x,y,s.player.z-1)?.ladder){
@@ -423,6 +457,13 @@ function refresh(){
  $('down').disabled=!verticalDestination(1);
  $('up').disabled=!verticalDestination(-1);
  $('hint').textContent=modes[s.mode][1];
+ $('fill-controls').hidden=s.mode!==FILL;
+ $('fill-material').value=s.fillMaterial;
+ for(const option of $('fill-material').options){
+  const material=option.value;
+  option.textContent=material[0].toUpperCase()+material.slice(1)+' ('+s.materials[material]+')';
+ }
+ $('materials').textContent=materials.map(material=>material[0].toUpperCase()+material.slice(1)+' '+s.materials[material]).join(' · ');
  $('pack').textContent='Bois '+s.wood+' · Graines '+s.seeds+' · Glands '+s.acorns+' · Récoltes '+s.harvest;
  $('save').textContent=saveAllowed?'Sauvegarde locale':'Stockage indisponible';
  $('weapon').value=s.weapon;
@@ -443,6 +484,8 @@ const skillRows=weapons.map((name,i)=>{
  row.append(title,bar,label);$('skills').append(row);
  $('weapon').add(new Option(name,i));return {bar,label};
 });
+for(const material of materials)$('fill-material').add(new Option(material,material));
+$('fill-material').onchange=e=>{s.fillMaterial=e.target.value;update();};
 $('weapon').onchange=e=>{s.weapon=Number(e.target.value);s.mode=5;update();};
 $('next').onclick=nextDay;
 $('act').onclick=()=>act();
@@ -465,7 +508,7 @@ document.addEventListener('keydown',e=>{
  if(dir){e.preventDefault();move(...dir);}
  else if(k===' '){e.preventDefault();if(!e.repeat)act();}
  else if((k==='e'||k==='r')&&!e.repeat){changeLayer(k==='e'?1:-1);}
- else if(/^[1-8]$/.test(k)){s.mode=Number(k)-1;update();}
+ else if(/^[1-9]$/.test(k)){s.mode=Number(k)-1;update();}
 });
 update();
 </script>
