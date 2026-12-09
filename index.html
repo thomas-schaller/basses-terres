@@ -43,7 +43,7 @@ const modes=[
  ['Planter','Plante un gland sur une case de terre libre.'],
  ['Récolter','Récolte une culture mûre et récupère des graines.'],
  ['Combat','Entraîne la technique choisie sur le mannequin. La lance porte à deux cases en ligne droite.'],
- ['Creuser','Creuse un mur voisin pour ouvrir un tunnel. Sur un sol libre, creuse une fois pour une pente, deux fois pour un trou.'],
+ ['Creuser','Sur un sol libre, creuse une fois pour une pente, deux fois pour un trou. Sous terre, creuse un mur voisin pour ouvrir un tunnel. La terre au-dessus peut s’effondrer.'],
  ['Poser une échelle','Pose une échelle sur un trou voisin pour 2 bois.']
 ];
 const soil={terre:['#647b45','#71864b','#50683e'],argile:['#a2694d','#b77957','#855541'],pierre:['#777d70','#929385','#62685f']};
@@ -62,6 +62,14 @@ function addLayers(state){
    solid:true
   }))
  );
+ if(state.riverStage===undefined){
+  state.riverStage=1;
+  for(let i=0;i<state.tiles.length;i++){
+   const surface=state.tiles[i], below=state.underground[0][i];
+   if(surface.river)surface.water=1;
+   if(!below.solid&&i!==dummy.y*W+dummy.x)collapseRoof(surface,below);
+  }
+ }
  return state;
 }
 function fresh(){
@@ -88,15 +96,15 @@ function tile(x,y,z=s.player.z){
 }
 const isDummy=(x,y)=>s.player.z===0&&x===dummy.x&&y===dummy.y;
 const hasPassage=t=>t?.opening==='slope'||t?.ladder===true;
-function canWalk(t){
- return t&&!t.solid&&!t.river&&!(t.water>=2)&&!t.tree&&(t.opening!=='hole'||t.ladder);
+function canWalk(t,z){
+ return t&&!t.solid&&!t.tree&&(t.opening!=='hole'||t.ladder)&&(z>0||hasPassage(t)||!(t.water>=2));
 }
 function verticalDestination(dz){
  const {x,y,z}=s.player;
  const top=tile(x,y,Math.min(z,z+dz));
  const bottom=tile(x,y,Math.max(z,z+dz));
  const destination=dz>0?bottom:top;
- return hasPassage(top)&&bottom&&!bottom.solid&&canWalk(destination)?destination:null;
+ return hasPassage(top)&&bottom&&!bottom.solid&&canWalk(destination,z+dz)?destination:null;
 }
 function changeLayer(dz){
  if(!verticalDestination(dz)){
@@ -108,10 +116,25 @@ function changeLayer(dz){
  }
  update();
 }
+function collapseRoof(roof,floor){
+ if(!roof||roof.solid||roof.opening||roof.ground!=='terre')return false;
+ roof.opening='hole';
+ roof.tree=false;
+ roof.tilled=false;
+ roof.plant=null;
+ floor.debris=true;
+ dropWater(roof,floor);
+ return true;
+}
 function dig(t,x,y){
  if(t.tree||t.plant)return 'Libère la case avant de creuser.';
  if(t.solid){
   t.solid=false;
+  const above=s.player.z-1;
+  const underDummy=above===0&&x===dummy.x&&y===dummy.y;
+  if(!underDummy&&collapseRoof(tile(x,y,above),t)){
+   return 'Tunnel ouvert. La terre est tombée : un trou s’est formé au-dessus.';
+  }
   return 'Tunnel ouvert dans la '+t.ground+'.';
  }
  if(t.opening==='hole')return 'Il y a déjà un trou ici.';
@@ -147,7 +170,7 @@ function move(dx,dy){
  const p=s.player;
  p.dx=dx;p.dy=dy;hover=null;
  const x=p.x+dx,y=p.y+dy,t=tile(x,y);
- if(canWalk(t)&&!isDummy(x,y)){p.x=x;p.y=y;}
+ if(canWalk(t,p.z)&&!isDummy(x,y)){p.x=x;p.y=y;}
  update();
 }
 function practice(){
@@ -169,12 +192,14 @@ function act(point=currentTarget()){
  let message;
  if(s.mode===5){
   message=isDummy(x,y)?practice():'Vise le mannequin à la surface pour t’entraîner.';
- }else if(isDummy(x,y)||t.river||t.water>=1){
-  message='Cette case est occupée ou inondée.';
- }else if(s.mode===DIG){
-  message=dig(t,x,y);
+ }else if(isDummy(x,y)){
+  message='Le mannequin occupe cette case.';
  }else if(s.mode===LADDER){
   message=placeLadder(t);
+ }else if(t.water>=1){
+  message='Cette case est inondée.';
+ }else if(s.mode===DIG){
+  message=dig(t,x,y);
  }else if(s.player.z>0||t.opening){
   message='Choisis une case de surface sans ouverture.';
  }else if(s.mode===0){
@@ -196,16 +221,55 @@ function act(point=currentTarget()){
  }else message='Il n’y a pas de culture mûre ici.';
  say(message);update();
 }
+function dropWater(top,bottom){
+ if(!top.opening||!bottom||bottom.solid)return;
+ const volume=Math.min(top.water||0,2-(bottom.water||0));
+ top.water=(top.water||0)-volume;
+ bottom.water=(bottom.water||0)+volume;
+}
+function updateWater(wet){
+ s.riverStage=Math.max(0,Math.min(3,s.riverStage+(wet?1:-1)));
+ const surfaceWater=s.tiles.map((t,i)=>{
+  if(t.river)return Math.min(2,s.riverStage);
+  const x=i%W,y=Math.floor(i/W);
+  const neighbors=directions.map(([dx,dy])=>tile(x+dx,y+dy,0));
+  const flooded=s.riverStage===3&&t.ground==='argile'&&neighbors.some(n=>n?.river);
+  if(flooded)return 2;
+  const drains=neighbors.some(n=>!n||n.opening||n.elevation<t.elevation);
+  return wet&&(t.opening||!drains&&!t.tree)?Math.min(2,t.water+1):Math.max(0,t.water-1);
+ });
+ s.tiles.forEach((t,i)=>{t.water=surfaceWater[i];});
+ for(let z=1;z<=depthLimit;z++){
+  const layer=s.underground[z-1];
+  if(!wet)for(const t of layer)if(t.water)t.water--;
+  for(let i=0;i<layer.length;i++){
+   const top=(z===1?s.tiles:s.underground[z-2])[i];
+   dropWater(top,layer[i]);
+  }
+  // Compute one lateral step from a snapshot so a flood moves gradually.
+  const snapshot=layer.map(t=>t.water||0), next=snapshot.slice();
+  for(let i=0;i<layer.length;i++){
+   if(layer[i].solid||!snapshot[i]||!next[i])continue;
+   const x=i%W,y=Math.floor(i/W);
+   for(const [dx,dy] of directions){
+    if(!inMap(x+dx,y+dy))continue;
+    const j=(y+dy)*W+x+dx;
+    if(layer[j].solid||snapshot[i]<=snapshot[j]+1||next[j]>=2)continue;
+    next[i]--;
+    next[j]++;
+    break;
+   }
+  }
+  layer.forEach((t,i)=>{if(!t.solid)t.water=next[i];});
+ }
+}
 function nextDay(){
  s.day++;
  const wet=rain();
- let puddles=0,mature=0;
+ updateWater(wet);
+ let mature=0;
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
   const t=tile(x,y,0);
-  if(t.river||t.opening)continue;
-  const drains=directions.some(([dx,dy])=>{const n=tile(x+dx,y+dy,0);return !n||n.opening||n.elevation<t.elevation;});
-  t.water=wet&&!drains&&!t.tree?Math.min(2,t.water+1):Math.max(0,t.water-1);
-  if(t.water)puddles++;
   if(!t.plant||t.water)continue;
   if(t.plant.kind==='crop'){
    if(t.plant.growth<3&&++t.plant.growth===3)mature++;
@@ -214,11 +278,21 @@ function nextDay(){
    t.plant=null;t.tree=true;mature++;
   }
  }
- say(wet?'La pluie tombe. '+puddles+' cases retiennent l’eau.':'Le ciel se dégage. L’eau stagnante se résorbe.');
+ const flooded=s.underground.flat().filter(t=>t.water>0).length;
+ say((wet?'La pluie tombe.':'Le ciel est dégagé.')+' Rivière : '+riverLabel()+
+  (flooded?' · '+flooded+' cases mouillées sous terre.':'.'));
  if(mature)say(mature+' plantation'+(mature>1?'s ont':' a')+' atteint sa maturité.');
  update();
 }
 function rect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(x,y,w,h);}
+const riverLabel=()=>['lit à sec','basses eaux','niveau haut','en crue'][s.riverStage];
+function drawWater(t,a,b){
+ if(!t.water)return;
+ const inset=t.water===2?0:3;
+ rect(a+inset,b+inset,16-2*inset,16-2*inset,'#336c79');
+ rect(a+inset,b+inset+1,16-2*inset,16-2*inset-2,t.river?'#438395':'#558c90');
+ rect(a+4,b+5,4,1,'#79adb0');rect(a+8,b+10,5,1,'#6b9fa6');
+}
 function drawPassage(t,x,y,a,b){
  if(t.opening){
   rect(a+2,b+2,12,12,'#201b1a');
@@ -245,6 +319,10 @@ function draw(){
     rect(a+u,b+v,3,1,t.solid?'#2f2c29':c[i%2+1]);
    }
    rect(a,b+15,T,1,'#161613');
+   if(t.debris){
+    rect(a+3,b+9,4,3,'#9b7955');rect(a+8,b+6,3,2,'#b68d5b');
+   }
+   drawWater(t,a,b);
    drawPassage(t,x,y,a,b);
    continue;
   }
@@ -264,12 +342,7 @@ function draw(){
    rect(a+1,b+1,14,14,'#48382e');
    for(let i=3;i<15;i+=4){rect(a+2,b+i,12,2,'#76513a');rect(a+3,b+i,10,1,'#8e6243');}
   }
-  if(t.river||t.water){
-   const inset=t.river||t.water===2?0:3;
-   rect(a+inset,b+inset,16-2*inset,16-2*inset,'#336c79');
-   rect(a+inset,b+inset+1,16-2*inset,16-2*inset-2,t.river?'#438395':'#558c90');
-   rect(a+4,b+5,4,1,'#79adb0');rect(a+8,b+10,5,1,'#6b9fa6');
-  }
+  drawWater(t,a,b);
   if(t.plant){
    const g=t.plant.growth;
    if(g===0){rect(a+7,b+8,2,2,'#dfba70');}
@@ -306,10 +379,10 @@ function draw(){
 }
 function refresh(){
  draw();
- $('weather').textContent='JOUR '+s.day+' · '+(s.player.z?'COUCHE −'+s.player.z:'SURFACE · '+(rain()?'PLUIE':'CIEL CLAIR'));
+ $('weather').textContent='JOUR '+s.day+' · '+(s.player.z?'COUCHE −'+s.player.z:'SURFACE · '+(rain()?'PLUIE':'CIEL CLAIR')+' · RIVIÈRE : '+riverLabel());
  const {x,y}=hover||currentTarget(), t=tile(x,y);
- const surface=t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':t?.river?'Rivière':t?.water?'Eau stagnante':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
- $('target').textContent=t?x+1+' / '+(y+1)+' · '+(isDummy(x,y)?'Mannequin':t.ground+(surface?' · '+surface:'')+(s.player.z===0?' · alt. '+t.elevation:'')):'Bord de la carte';
+ const surface=t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':t?.river?'Lit de la rivière':t?.debris?'Terre éboulée':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
+ $('target').textContent=t?x+1+' / '+(y+1)+' · '+(isDummy(x,y)?'Mannequin':t.ground+(surface?' · '+surface:'')+(t.water?' · Eau '+t.water+'/2':'')+(s.player.z===0?' · alt. '+t.elevation:'')):'Bord de la carte';
  $('down').disabled=!verticalDestination(1);
  $('up').disabled=!verticalDestination(-1);
  $('hint').textContent=modes[s.mode][1];
