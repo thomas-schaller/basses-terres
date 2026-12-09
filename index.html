@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Les Basses-Terres</title>
+<style>
+:root{color-scheme:dark;--bg:#141b16;--panel:#1e2820;--edge:#374639;--ink:#f2e8cc;--muted:#aab8a3;--gold:#e4b96e}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#233328,var(--bg) 58%);color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
+main{max-width:1250px;margin:auto;padding:30px 24px}header,.row,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:22px}
+h1{font:clamp(35px,6vw,65px)/1 Georgia,serif;margin:0 0 7px;letter-spacing:-.04em}p{margin:0;color:var(--muted)}h2{font:20px Georgia,serif;margin:0 0 11px}button,select{font:inherit;color:inherit;background:#27352a;border:1px solid #495a48;border-radius:6px;padding:8px 11px;cursor:pointer}button:hover,select:hover{background:#374a39}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.primary{color:#241b10;background:var(--gold);border-color:#f5cf88;font-weight:700}.primary:hover{background:#f5cf88}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:16px;align-items:start}.panel{background:var(--panel);border:1px solid var(--edge);border-radius:9px;overflow:hidden}.bar{padding:10px 13px;justify-content:space-between}.map{position:relative;background:#354d30}canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair;touch-action:manipulation}.legend{padding:9px 13px;font-size:12px;color:var(--muted);gap:13px}.legend i{display:inline-block;width:10px;height:10px;margin-right:5px;border:1px solid #ffffff44}
+aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}.actions button{text-align:left;font-size:13px}.actions button[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:#443924}kbd{color:var(--muted);font:11px monospace;margin-right:5px}.small{font-size:13px;line-height:1.45}.hint{min-height:40px;margin-top:8px}.pack{padding-top:10px;margin-top:9px;border-top:1px solid var(--edge)}.skills{display:grid;gap:7px}.skill{display:grid;grid-template-columns:65px 1fr 38px;align-items:center;gap:6px;font-size:12px}.skill span:last-child{text-align:right}progress{width:100%;height:8px;accent-color:var(--gold)}.log{margin:0;padding:0;list-style:none;display:grid;gap:5px}.log li:first-child{color:var(--ink)}.pad{gap:4px}.pad button{padding:4px 9px}.weather{color:var(--gold);font:600 13px monospace}.target{font-size:13px;color:var(--muted)}.save{font-size:12px;color:var(--muted)}
+@media(max-width:850px){.layout{grid-template-columns:1fr}aside{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}}
+@media(max-width:520px){main{padding:18px 10px}.bar{gap:6px}.legend{gap:8px}}
+</style>
+<main>
+<header><div><h1>Les Basses-Terres</h1><p>Une vallée qui change au fil de tes gestes et des saisons.</p></div><div class="row"><span id="save" class="save"></span><button id="next" class="primary">Passer au jour suivant</button></div></header>
+<div class="layout">
+<div class="panel">
+<div class="row bar"><span id="weather" class="weather"></span><span id="target" class="target"></span></div>
+<div class="map"><canvas id="map" width="384" height="288" tabindex="0" aria-label="Carte de la vallée. Flèches ou ZQSD pour se déplacer. Espace pour agir devant toi."></canvas></div>
+<div class="legend"><span><i style="background:#647b45"></i>Terre</span><span><i style="background:#a2694d"></i>Argile</span><span><i style="background:#777d70"></i>Pierre</span><span><i style="background:#36754a"></i>Forêt</span><span><i style="background:#408396"></i>Eau</span><span><i style="background:#d1a153"></i>Mannequin</span></div>
+<div class="row bar"><p class="small">Flèches / ZQSD · Espace pour agir · Clic pour viser une case à portée</p><div class="row pad"><button data-move="0,-1" aria-label="Nord">↑</button><button data-move="-1,0" aria-label="Ouest">←</button><button data-move="0,1" aria-label="Sud">↓</button><button data-move="1,0" aria-label="Est">→</button><button id="act">Agir</button></div></div>
+</div>
+<aside>
+<section class="panel"><h2>Actions</h2><div id="actions" class="actions"></div><p id="hint" class="small hint"></p><p id="pack" class="small pack"></p></section>
+<section class="panel"><h2>Entraînement</h2><label class="row small" for="weapon">Technique <select id="weapon"></select></label><div id="skills" class="skills pack"></div></section>
+<section class="panel"><h2>Journal</h2><ul id="log" class="log small" aria-live="polite"></ul></section>
+</aside>
+</div>
+</main>
+<script>
+'use strict';
+const W=24,H=18,T=16, key='basses-terres-v1';
+const directions=[[0,-1],[1,0],[0,1],[-1,0]];
+const weapons=['Épée','Hache','Lance','Bouclier','Poings'];
+const modes=[
+ ['Couper','Abats un arbre voisin pour récupérer du bois et un gland.'],
+ ['Cultiver','Prépare une case de terre nue, à sec.'],
+ ['Semer','Sème sur une parcelle cultivée.'],
+ ['Planter','Plante un gland sur une case de terre libre.'],
+ ['Récolter','Récolte une culture mûre et récupère des graines.'],
+ ['Combat','Entraîne la technique choisie sur le mannequin. La lance porte à deux cases en ligne droite.']
+];
+const soil={terre:['#647b45','#71864b','#50683e'],argile:['#a2694d','#b77957','#855541'],pierre:['#777d70','#929385','#62685f']};
+const $=id=>document.getElementById(id);
+const canvas=$('map'), ctx=canvas.getContext('2d');
+const noise=(x,y,n=0)=>((Math.imul(x+11,374761393)^Math.imul(y+17,668265263)^Math.imul(n+23,1274126177))>>>0)%997/997;
+const riverX=y=>16+Math.round(1.7*Math.sin(y*.42));
+const distance=(a,b)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
+const dummy={x:11,y:9};
+const inMap=(x,y)=>x>=0&&y>=0&&x<W&&y<H;
+function fresh(){
+ const tiles=Array.from({length:W*H},(_,i)=>{
+  const x=i%W,y=Math.floor(i/W), bank=Math.abs(x-riverX(y));
+  const bog=((x-12)/2.6)**2+((y-12)/2.15)**2<1;
+  const rock=((x-21)/3.3)**2+((y-4)/4)**2<1||((x-3)/2.6)**2+((y-15)/2.1)**2<1;
+  const woods=((x-3)/4.5)**2+((y-4)/5.5)**2<1||((x-20)/4.2)**2+((y-14)/6)**2<1||((x-9)/4)**2+((y-2)/2.9)**2<1;
+  const ground=bank===0||bank===1&&noise(x,y)<.67||bog?'argile':rock?'pierre':'terre';
+  return {ground,elevation:bank===0?0:bog?1:rock?4:2+(noise(x,y,1)>.72?1:0),river:bank===0,water:0,tree:ground==='terre'&&(woods&&noise(x,y,2)<.83||noise(x,y,2)<.024)&&!(x>=6&&x<=12&&y>=7&&y<=10),tilled:false,plant:null};
+ });
+ tiles[8*W+8].tree=true;
+ tiles[8*W+8].ground='terre';
+ return {tiles,player:{x:8,y:9,dx:0,dy:-1},day:1,wood:0,seeds:6,acorns:2,harvest:0,xp:[0,0,0,0,0],weapon:0,mode:0,log:['L’arbre au nord de toi peut être coupé.']};
+}
+function load(){
+ try{const saved=JSON.parse(localStorage.getItem(key));if(saved?.tiles?.length===W*H)return saved;}catch{}
+ return fresh();
+}
+let s=load(),hover=null,saveAllowed=true;
+const tile=(x,y)=>inMap(x,y)?s.tiles[y*W+x]:null;
+const currentTarget=()=>({x:s.player.x+s.player.dx,y:s.player.y+s.player.dy});
+const rain=()=>[2,3,6].includes((s.day-1)%7+1);
+const level=i=>1+Math.floor(s.xp[i]/4);
+function say(message){s.log.unshift(message);s.log=s.log.slice(0,4);}
+function update(){
+ try{localStorage.setItem(key,JSON.stringify(s));}catch{saveAllowed=false;}
+ refresh();
+}
+function move(dx,dy){
+ const p=s.player;
+ p.dx=dx;p.dy=dy;hover=null;
+ const x=p.x+dx,y=p.y+dy,t=tile(x,y);
+ if(t&&!t.river&&t.water<2&&!t.tree&&distance({x,y},dummy)>0){p.x=x;p.y=y;}
+ update();
+}
+function practice(){
+ const i=s.weapon, old=level(i);
+ s.xp[i]++;
+ const detail=i===3?'Parade réussie.': 'Touche réussie.';
+ return detail+' '+weapons[i]+(level(i)>old?' passe au niveau '+level(i)+'.':' +1 usage.');
+}
+function act(point=currentTarget()){
+ const {x,y}=point,t=tile(x,y),range=distance(s.player,point);
+ const reach=s.mode===5&&s.weapon===2?2:1;
+ if(!t||range<1||range>reach||(s.player.x!==x&&s.player.y!==y)){
+  say('Vise une case à portée, en ligne droite.');update();return;
+ }
+ if(range===2){
+  const mid=tile((s.player.x+x)/2,(s.player.y+y)/2);
+  if(mid.tree){say('Un arbre bloque la lance.');update();return;}
+ }
+ let message;
+ if(s.mode===5){
+  message=distance(point,dummy)===0?practice():'Vise le mannequin pour t’entraîner.';
+ }else if(distance(point,dummy)===0||t.river||t.water>=1){
+  message='Cette case est occupée ou inondée.';
+ }else if(s.mode===0){
+  if(t.tree){t.tree=false;s.wood+=2;s.acorns++;message='Arbre abattu · +2 bois, +1 gland.';}
+  else message='Il n’y a pas d’arbre ici.';
+ }else if(s.mode===1){
+  if(t.ground==='terre'&&!t.tree&&!t.plant&&!t.tilled){t.tilled=true;message='Terre préparée. Tu peux y semer.';}
+  else message='Choisis une case de terre libre et non cultivée.';
+ }else if(s.mode===2){
+  if(!t.tilled||t.plant)message='Choisis une parcelle cultivée et libre.';
+  else if(!s.seeds)message='Tu n’as plus de graines.';
+  else{s.seeds--;t.plant={kind:'crop',growth:0};message='Graine semée. Elle mûrit en trois jours hors de l’eau.';}
+ }else if(s.mode===3){
+  if(t.ground!=='terre'||t.tree||t.plant)message='Choisis une case de terre libre.';
+  else if(!s.acorns)message='Tu n’as plus de glands.';
+  else{s.acorns--;t.tilled=false;t.plant={kind:'sapling',growth:0};message='Gland planté. L’arbre pousse en cinq jours hors de l’eau.';}
+ }else if(t.plant?.kind==='crop'&&t.plant.growth>=3){
+  t.plant=null;s.harvest++;s.seeds+=2;message='Récolte rentrée · +1 récolte, +2 graines.';
+ }else message='Il n’y a pas de culture mûre ici.';
+ say(message);update();
+}
+function nextDay(){
+ s.day++;
+ const wet=rain();
+ let puddles=0,mature=0;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const t=tile(x,y);
+  if(t.river)continue;
+  const drains=directions.some(([dx,dy])=>{const n=tile(x+dx,y+dy);return !n||n.elevation<t.elevation;});
+  t.water=wet&&!drains&&!t.tree?Math.min(2,t.water+1):Math.max(0,t.water-1);
+  if(t.water)puddles++;
+  if(!t.plant||t.water)continue;
+  if(t.plant.kind==='crop'){
+   if(t.plant.growth<3&&++t.plant.growth===3)mature++;
+  }else if(++t.plant.growth>=5){
+   if(s.player.x===x&&s.player.y===y){t.plant.growth=4;continue;}
+   t.plant=null;t.tree=true;mature++;
+  }
+ }
+ say(wet?'La pluie tombe. '+puddles+' cases retiennent l’eau.':'Le ciel se dégage. L’eau stagnante se résorbe.');
+ if(mature)say(mature+' plantation'+(mature>1?'s ont':' a')+' atteint sa maturité.');
+ update();
+}
+function rect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(x,y,w,h);}
+function draw(){
+ const focus=hover||currentTarget();
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const t=tile(x,y),a=x*T,b=y*T,c=soil[t.ground];
+  rect(a,b,T,T,c[noise(x,y,4)>.82?1:0]);
+  for(let i=0;i<6;i++){
+   const u=1+Math.floor(noise(x,y,i+5)*13),v=1+Math.floor(noise(y,x,i+17)*13);
+   rect(a+u,b+v,i%3+1,1,c[i%2+1]);
+   if(t.ground==='terre'&&i%3===0)rect(a+u+1,b+v-1,1,1,c[1]);
+  }
+  rect(a,b+15,16,1,'#18291b20');rect(a+15,b,1,15,'#18291b20');
+  if(t.ground==='pierre'){
+   rect(a+3,b+7,9,6,c[2]);rect(a+4,b+5,7,5,c[1]);rect(a+5,b+6,3,1,'#a9a697');
+  }else if(t.ground==='terre'&&noise(x,y,28)>.925){
+   rect(a+4,b+9,1,4,'#a7a95d');rect(a+3,b+9,3,1,'#e1bd77');
+  }
+  if(t.tilled){
+   rect(a+1,b+1,14,14,'#48382e');
+   for(let i=3;i<15;i+=4){rect(a+2,b+i,12,2,'#76513a');rect(a+3,b+i,10,1,'#8e6243');}
+  }
+  if(t.river||t.water){
+   const inset=t.river||t.water===2?0:3;
+   rect(a+inset,b+inset,16-2*inset,16-2*inset,'#336c79');
+   rect(a+inset,b+inset+1,16-2*inset,16-2*inset-2,t.river?'#438395':'#558c90');
+   rect(a+4,b+5,4,1,'#79adb0');rect(a+8,b+10,5,1,'#6b9fa6');
+  }
+  if(t.plant){
+   const g=t.plant.growth;
+   if(g===0){rect(a+7,b+8,2,2,'#dfba70');}
+   else for(const i of [4,8,11]){
+    rect(a+i,b+7-g,1,g+5,'#a3b65d');
+    rect(a+i-1,b+7-g,3,2,t.plant.kind==='crop'&&g===3?'#ebbf61':'#6d9d4b');
+   }
+  }
+  if(t.tree){
+   rect(a+2,b+12,13,3,'#334b32');rect(a+7,b+9,3,6,'#765437');
+   rect(a+3,b+3,11,9,'#254a35');rect(a+5,b+1,7,12,'#254a35');
+   rect(a+2,b+5,9,5,'#326245');rect(a+5,b+2,7,8,'#3b7549');
+   rect(a+5,b+3,5,3,'#519158');rect(a+4,b+6,3,2,'#458455');rect(a+10,b+6,3,4,'#316044');
+  }
+ }
+ const dX=dummy.x*T,dY=dummy.y*T;
+ rect(dX+3,dY+13,11,2,'#334633');rect(dX+7,dY+4,2,10,'#694631');rect(dX+2,dY+5,12,2,'#b5864d');
+ rect(dX+5,dY+5,6,6,'#d1a153');rect(dX+6,dY+6,4,4,'#af6848');rect(dX+7,dY+7,2,2,'#f2ce7e');
+ rect(dX+6,dY+2,4,3,'#e0bd79');
+ const {x,y}=s.player,a=x*T,b=y*T;
+ rect(a+3,b+13,11,2,'#26392c');rect(a+4,b+11,8,3,'#382b2b');rect(a+4,b+6,9,6,'#793e43');
+ rect(a+5,b+6,7,5,'#b35b53');rect(a+6,b+3,5,4,'#e8b689');rect(a+5,b+2,7,2,'#43302e');
+ rect(a+6,b+1,5,1,'#43302e');rect(a+4,b+7,2,4,'#d49066');rect(a+7,b+10,5,1,'#e3b46d');
+ if(rain())for(let i=0;i<53;i++){
+  const rx=Math.floor(noise(i,s.day,51)*382),ry=Math.floor(noise(i,s.day,82)*285);
+  rect(rx+1,ry,1,2,'#c4e0e55e');rect(rx,ry+2,1,1,'#c4e0e55e');
+ }
+ if(inMap(focus.x,focus.y)){
+  ctx.strokeStyle='#ffdc8c';ctx.strokeRect(focus.x*T+.5,focus.y*T+.5,15,15);
+ }
+}
+function refresh(){
+ draw();
+ $('weather').textContent='JOUR '+s.day+' · '+(rain()?'PLUIE':'CIEL CLAIR');
+ const {x,y}=hover||currentTarget(), t=tile(x,y);
+ const surface=t?.river?'Rivière':t?.water?'Eau stagnante':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
+ $('target').textContent=t?x+1+' / '+(y+1)+' · '+(distance({x,y},dummy)===0?'Mannequin':t.ground+(surface?' · '+surface:'')+' · alt. '+t.elevation):'Bord de la carte';
+ $('hint').textContent=modes[s.mode][1];
+ $('pack').textContent='Bois '+s.wood+' · Graines '+s.seeds+' · Glands '+s.acorns+' · Récoltes '+s.harvest;
+ $('save').textContent=saveAllowed?'Sauvegarde locale':'Stockage indisponible';
+ $('weapon').value=s.weapon;
+ modeButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===s.mode)));
+ skillRows.forEach(({bar,label},i)=>{bar.value=s.xp[i]%4;label.textContent='Niv. '+level(i);});
+ const previous=Array.from($('log').children,li=>li.textContent);
+ if(JSON.stringify(previous)!==JSON.stringify(s.log)){
+  $('log').replaceChildren(...s.log.map(line=>{const li=document.createElement('li');li.textContent=line;return li;}));
+ }
+}
+const modeButtons=modes.map(([name],i)=>{
+ const b=document.createElement('button'),kbd=document.createElement('kbd');
+ kbd.textContent=i+1;b.append(kbd,name);b.onclick=()=>{s.mode=i;update();};$('actions').append(b);return b;
+});
+const skillRows=weapons.map((name,i)=>{
+ const row=document.createElement('div'),label=document.createElement('span'),bar=document.createElement('progress'),title=document.createElement('span');
+ title.textContent=name;bar.max=4;bar.setAttribute('aria-label','Progression '+name);row.className='skill';
+ row.append(title,bar,label);$('skills').append(row);
+ $('weapon').add(new Option(name,i));return {bar,label};
+});
+$('weapon').onchange=e=>{s.weapon=Number(e.target.value);s.mode=5;update();};
+$('next').onclick=nextDay;
+$('act').onclick=()=>act();
+for(const button of document.querySelectorAll('[data-move]')){
+ button.onclick=()=>move(...button.dataset.move.split(',').map(Number));
+}
+function pointAt(e){
+ const r=canvas.getBoundingClientRect();
+ return {x:Math.floor((e.clientX-r.left)*W/r.width),y:Math.floor((e.clientY-r.top)*H/r.height)};
+}
+canvas.addEventListener('pointermove',e=>{hover=pointAt(e);refresh();});
+canvas.addEventListener('pointerleave',()=>{hover=null;refresh();});
+canvas.addEventListener('click',e=>{const p=pointAt(e);hover=p;act(p);});
+const keys={arrowup:[0,-1],z:[0,-1],w:[0,-1],arrowdown:[0,1],s:[0,1],arrowleft:[-1,0],q:[-1,0],a:[-1,0],arrowright:[1,0],d:[1,0]};
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||e.target.matches('select,input,textarea')||(e.key===' '&&e.target.matches('button')))return;
+ const k=e.key.toLowerCase(),dir=Object.hasOwn(keys,k)&&keys[k];
+ if(dir){e.preventDefault();move(...dir);}
+ else if(k===' '){e.preventDefault();if(!e.repeat)act();}
+ else if(/^[1-6]$/.test(k)){s.mode=Number(k)-1;update();}
+});
+update();
+</script>
+</html>
