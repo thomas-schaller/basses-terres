@@ -34,6 +34,7 @@ aside{display:grid;gap:12px}section{padding:13px}.actions{display:grid;grid-temp
 'use strict';
 const W=24,H=18,T=16, key='basses-terres-v1';
 const directions=[[0,-1],[1,0],[0,1],[-1,0]];
+const infiltrationDays={terre:1,argile:3,pierre:Infinity};
 const depthLimit=3, DIG=6, LADDER=7, ladderCost=2;
 const weapons=['Épée','Hache','Lance','Bouclier','Poings'];
 const modes=[
@@ -43,7 +44,7 @@ const modes=[
  ['Planter','Plante un gland sur une case de terre libre.'],
  ['Récolter','Récolte une culture mûre et récupère des graines.'],
  ['Combat','Entraîne la technique choisie sur le mannequin. La lance porte à deux cases en ligne droite.'],
- ['Creuser','Sur un sol libre, creuse une fois pour une pente, deux fois pour un trou. Sous terre, creuse un mur voisin pour ouvrir un tunnel. La terre au-dessus peut s’effondrer.'],
+ ['Creuser','Sur un sol libre, creuse une fois pour une pente, deux fois pour un trou. Sous terre, un mur devient une pente au premier coup. Creuse encore pour ouvrir la galerie ou déblayer la terre éboulée.'],
  ['Poser une échelle','Pose une échelle sur un trou voisin pour 2 bois.']
 ];
 const soil={terre:['#647b45','#71864b','#50683e'],argile:['#a2694d','#b77957','#855541'],pierre:['#777d70','#929385','#62685f']};
@@ -69,6 +70,9 @@ function addLayers(state){
    if(surface.river)surface.water=1;
    if(!below.solid&&i!==dummy.y*W+dummy.x)collapseRoof(surface,below);
   }
+ }
+ for(const layer of state.underground){
+  for(const t of layer)if(t.debris===true)t.debris='terre';
  }
  return state;
 }
@@ -97,14 +101,14 @@ function tile(x,y,z=s.player.z){
 const isDummy=(x,y)=>s.player.z===0&&x===dummy.x&&y===dummy.y;
 const hasPassage=t=>t?.opening==='slope'||t?.ladder===true;
 function canWalk(t,z){
- return t&&!t.solid&&!t.tree&&(t.opening!=='hole'||t.ladder)&&(z>0||hasPassage(t)||!(t.water>=2));
+ return t&&(!t.solid||t.carvedSlope)&&!t.debris&&!t.tree&&(t.opening!=='hole'||t.ladder)&&(z>0||hasPassage(t)||!(t.water>=2));
 }
 function verticalDestination(dz){
  const {x,y,z}=s.player;
  const top=tile(x,y,Math.min(z,z+dz));
  const bottom=tile(x,y,Math.max(z,z+dz));
  const destination=dz>0?bottom:top;
- return hasPassage(top)&&bottom&&!bottom.solid&&canWalk(destination,z+dz)?destination:null;
+ return hasPassage(top)&&bottom&&!bottom.solid&&!bottom.debris&&canWalk(destination,z+dz)?destination:null;
 }
 function changeLayer(dz){
  if(!verticalDestination(dz)){
@@ -122,23 +126,34 @@ function collapseRoof(roof,floor){
  roof.tree=false;
  roof.tilled=false;
  roof.plant=null;
- floor.debris=true;
- dropWater(roof,floor);
+ floor.debris=roof.ground;
  return true;
 }
+function clearDebris(t){
+ const material=t.debris;
+ delete t.debris;
+ return 'Déblayé : la '+material+' ne bouche plus la galerie.';
+}
 function dig(t,x,y){
+ if(t.debris)return clearDebris(t);
  if(t.tree||t.plant)return 'Libère la case avant de creuser.';
  if(t.solid){
+  if(!t.carvedSlope){
+   t.carvedSlope=true;
+   return 'Mur taillé en pente. Creuse encore pour ouvrir la galerie.';
+  }
+  delete t.carvedSlope;
   t.solid=false;
   const above=s.player.z-1;
   const underDummy=above===0&&x===dummy.x&&y===dummy.y;
   if(!underDummy&&collapseRoof(tile(x,y,above),t)){
-   return 'Tunnel ouvert. La terre est tombée : un trou s’est formé au-dessus.';
+   return 'Tunnel ouvert. La terre est tombée : un trou s’est formé au-dessus et les gravats bouchent la galerie.';
   }
   return 'Tunnel ouvert dans la '+t.ground+'.';
  }
- if(t.opening==='hole')return 'Il y a déjà un trou ici.';
  const below=tile(x,y,s.player.z+1);
+ if(t.opening&&below?.debris)return clearDebris(below);
+ if(t.opening==='hole')return 'Il y a déjà un trou ici.';
  if(!below)return 'Tu as atteint la couche la plus profonde.';
  if(below.opening==='hole'&&!below.ladder)return 'Le sol de la couche inférieure est déjà ouvert sur un trou.';
  if(t.opening==='slope'){
@@ -149,6 +164,7 @@ function dig(t,x,y){
  t.tilled=false;
  t.opening='slope';
  below.solid=false;
+ delete below.carvedSlope;
  return 'Pente creusée. Avance dessus et appuie sur E pour descendre.';
 }
 function placeLadder(t){
@@ -182,6 +198,9 @@ function practice(){
 function act(point=currentTarget()){
  const {x,y}=point,t=tile(x,y),range=distance(s.player,point);
  const reach=s.mode===5&&s.weapon===2?2:1;
+ if(range===0&&t?.debris&&s.mode===DIG){
+  say(clearDebris(t));update();return;
+ }
  if(!t||range<1||range>reach||(s.player.x!==x&&s.player.y!==y)){
   say('Vise une case à portée, en ligne droite.');update();return;
  }
@@ -196,10 +215,10 @@ function act(point=currentTarget()){
   message='Le mannequin occupe cette case.';
  }else if(s.mode===LADDER){
   message=placeLadder(t);
+ }else if(s.mode===DIG&&(s.player.z>0||!t.water||t.opening&&tile(x,y,1)?.debris)){
+  message=dig(t,x,y);
  }else if(t.water>=1){
   message='Cette case est inondée.';
- }else if(s.mode===DIG){
-  message=dig(t,x,y);
  }else if(s.player.z>0||t.opening){
   message='Choisis une case de surface sans ouverture.';
  }else if(s.mode===0){
@@ -221,11 +240,13 @@ function act(point=currentTarget()){
  }else message='Il n’y a pas de culture mûre ici.';
  say(message);update();
 }
-function dropWater(top,bottom){
- if(!top.opening||!bottom||bottom.solid)return;
- const volume=Math.min(top.water||0,2-(bottom.water||0));
- top.water=(top.water||0)-volume;
- bottom.water=(bottom.water||0)+volume;
+function materialOf(t){return t.debris||t.ground;}
+function isOpen(t){return !t.solid&&!t.debris;}
+function transferWater(top,bottom,limit){
+ const amount=Math.min(top.water||0,2-(bottom.water||0),limit);
+ if(amount<=0)return;
+ top.water-=amount;
+ bottom.water=(bottom.water||0)+amount;
 }
 function updateWater(wet){
  s.riverStage=Math.max(0,Math.min(3,s.riverStage+(wet?1:-1)));
@@ -236,31 +257,41 @@ function updateWater(wet){
   const flooded=s.riverStage===3&&t.ground==='argile'&&neighbors.some(n=>n?.river);
   if(flooded)return 2;
   const drains=neighbors.some(n=>!n||n.opening||n.elevation<t.elevation);
-  return wet&&(t.opening||!drains&&!t.tree)?Math.min(2,t.water+1):Math.max(0,t.water-1);
+  if(wet&&(t.opening||!drains&&!t.tree))return Math.min(2,t.water+1);
+  return drains&&!t.opening?Math.max(0,t.water-1):t.water;
  });
  s.tiles.forEach((t,i)=>{t.water=surfaceWater[i];});
- for(let z=1;z<=depthLimit;z++){
-  const layer=s.underground[z-1];
-  if(!wet)for(const t of layer)if(t.water)t.water--;
-  for(let i=0;i<layer.length;i++){
-   const top=(z===1?s.tiles:s.underground[z-2])[i];
-   dropWater(top,layer[i]);
+ const layers=[s.tiles,...s.underground];
+ // Pore water advances at most one layer per day.
+ for(let z=depthLimit-1;z>=0;z--){
+  for(let i=0;i<layers[z].length;i++){
+   const top=layers[z][i], bottom=layers[z+1][i];
+   if(top.opening&&isOpen(bottom)){
+    transferWater(top,bottom,2);
+   }else if(s.day%infiltrationDays[materialOf(top)]===0){
+    const initialWater=top.water||0;
+    if(isOpen(bottom)||materialOf(bottom)!=='pierre')transferWater(top,bottom,1);
+    // At the surface, dry weather can dry porous soil above a saturated floor.
+    if(z===0&&!wet&&!top.river&&initialWater>0&&top.water===initialWater)top.water--;
+   }
   }
-  // Compute one lateral step from a snapshot so a flood moves gradually.
+ }
+ for(const layer of s.underground){
+  // Free water spreads between open gallery cells, independently of pore water.
   const snapshot=layer.map(t=>t.water||0), next=snapshot.slice();
   for(let i=0;i<layer.length;i++){
-   if(layer[i].solid||!snapshot[i]||!next[i])continue;
+   if(!isOpen(layer[i])||!snapshot[i]||!next[i])continue;
    const x=i%W,y=Math.floor(i/W);
    for(const [dx,dy] of directions){
     if(!inMap(x+dx,y+dy))continue;
     const j=(y+dy)*W+x+dx;
-    if(layer[j].solid||snapshot[i]<=snapshot[j]+1||next[j]>=2)continue;
+    if(!isOpen(layer[j])||snapshot[i]<=snapshot[j]+1||next[j]>=2)continue;
     next[i]--;
     next[j]++;
     break;
    }
   }
-  layer.forEach((t,i)=>{if(!t.solid)t.water=next[i];});
+  layer.forEach((t,i)=>{t.water=next[i];});
  }
 }
 function nextDay(){
@@ -278,7 +309,7 @@ function nextDay(){
    t.plant=null;t.tree=true;mature++;
   }
  }
- const flooded=s.underground.flat().filter(t=>t.water>0).length;
+ const flooded=s.underground.flat().filter(t=>isOpen(t)&&t.water>0).length;
  say((wet?'La pluie tombe.':'Le ciel est dégagé.')+' Rivière : '+riverLabel()+
   (flooded?' · '+flooded+' cases mouillées sous terre.':'.'));
  if(mature)say(mature+' plantation'+(mature>1?'s ont':' a')+' atteint sa maturité.');
@@ -319,10 +350,16 @@ function draw(){
     rect(a+u,b+v,3,1,t.solid?'#2f2c29':c[i%2+1]);
    }
    rect(a,b+15,T,1,'#161613');
-   if(t.debris){
-    rect(a+3,b+9,4,3,'#9b7955');rect(a+8,b+6,3,2,'#b68d5b');
+   if(t.carvedSlope){
+    for(let i=0;i<4;i++)rect(a+2+i,b+4+i*2,12-i*2,2,c[i%2]);
    }
-   drawWater(t,a,b);
+   if(t.debris){
+    const fill=soil[t.debris];
+    rect(a+1,b+1,14,14,fill[t.water?2:0]);
+    for(let i=0;i<7;i++){
+     rect(a+2+Math.floor(noise(x,y,i+47)*10),b+2+Math.floor(noise(y,x,i+59)*11),3,2,fill[1]);
+    }
+   }else if(!t.solid)drawWater(t,a,b);
    drawPassage(t,x,y,a,b);
    continue;
   }
@@ -381,8 +418,8 @@ function refresh(){
  draw();
  $('weather').textContent='JOUR '+s.day+' · '+(s.player.z?'COUCHE −'+s.player.z:'SURFACE · '+(rain()?'PLUIE':'CIEL CLAIR')+' · RIVIÈRE : '+riverLabel());
  const {x,y}=hover||currentTarget(), t=tile(x,y);
- const surface=t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':t?.river?'Lit de la rivière':t?.debris?'Terre éboulée':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
- $('target').textContent=t?x+1+' / '+(y+1)+' · '+(isDummy(x,y)?'Mannequin':t.ground+(surface?' · '+surface:'')+(t.water?' · Eau '+t.water+'/2':'')+(s.player.z===0?' · alt. '+t.elevation:'')):'Bord de la carte';
+ const surface=t?.debris?'Galerie bouchée · '+t.debris:t?.carvedSlope?'Pente taillée':t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':t?.river?'Lit de la rivière':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
+ $('target').textContent=t?x+1+' / '+(y+1)+' · '+(isDummy(x,y)?'Mannequin':t.ground+(surface?' · '+surface:'')+(t.water?' · '+(isOpen(t)?'Eau':'Humidité')+' '+t.water+'/2':'')+(s.player.z===0?' · alt. '+t.elevation:'')):'Bord de la carte';
  $('down').disabled=!verticalDestination(1);
  $('up').disabled=!verticalDestination(-1);
  $('hint').textContent=modes[s.mode][1];
