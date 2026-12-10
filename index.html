@@ -113,13 +113,13 @@ function tile(x,y,z=s.player.z){
 }
 const isDummy=(x,y)=>s.player.z===0&&x===dummy.x&&y===dummy.y;
 const hasPassage=t=>t?.opening==='slope'||t?.ladder===true;
-function canWalk(t,z){
- return t&&(!t.solid||t.carvedSlope)&&!t.debris&&!t.tree&&(t.opening!=='hole'||t.ladder)&&(z>0||hasPassage(t)||!(t.water>=2));
+function canWalk(t,z,asLanding=false){
+ return t&&(!t.solid||t.carvedSlope||asLanding)&&!t.debris&&!t.tree&&(t.opening!=='hole'||t.ladder)&&(z>0||hasPassage(t)||!(t.water>=2));
 }
 function carvedPassage(x,y,upperZ){
  const upper=tile(x,y,upperZ), lower=tile(x,y,upperZ+1);
  if(upperZ===0&&x===dummy.x&&y===dummy.y)return false;
- return Boolean(lower?.carvedSlope&&canWalk(upper,upperZ)&&canWalk(lower,upperZ+1));
+ return Boolean(lower?.carvedSlope&&canWalk(upper,upperZ,true)&&canWalk(lower,upperZ+1));
 }
 function verticalDestination(dz){
  const {x,y,z}=s.player;
@@ -236,7 +236,7 @@ function move(dx,dy){
  const p=s.player;
  p.dx=dx;p.dy=dy;hover=null;
  const x=p.x+dx,y=p.y+dy,t=tile(x,y);
- if(canWalk(t,p.z)&&!isDummy(x,y)){p.x=x;p.y=y;}
+ if(!isDummy(x,y)&&(canWalk(t,p.z)||carvedPassage(x,y,p.z))){p.x=x;p.y=y;}
  update();
 }
 function practice(){
@@ -394,11 +394,16 @@ function drawPassage(t,x,y,a,b){
 }
 function drawCarvedPassage(x,y,a,b){
  const z=s.player.z;
+ const up=carvedPassage(x,y,z-1), down=carvedPassage(x,y,z);
  const color='#f4d087';
- if(carvedPassage(x,y,z-1)){
-  rect(a+3,b+3,1,5,color);rect(a+2,b+4,3,1,color);
- }else if(carvedPassage(x,y,z)){
+ if(down){
+  const palette=soil[tile(x,y,z).ground];
+  rect(a+2,b+2,12,12,'#201b1a');
+  for(let i=0;i<4;i++)rect(a+3+i,b+4+i*2,10-2*i,2,palette[i===0?1:i===3?2:0]);
   rect(a+12,b+8,1,5,color);rect(a+11,b+11,3,1,color);
+ }
+ if(up){
+  rect(a+3,b+3,1,5,color);rect(a+2,b+4,3,1,color);
  }
 }
 function draw(){
@@ -482,7 +487,9 @@ function refresh(){
  draw();
  $('weather').textContent='JOUR '+s.day+' · '+(s.player.z?'COUCHE −'+s.player.z:'SURFACE · '+(rain()?'PLUIE':'CIEL CLAIR')+' · RIVIÈRE : '+riverLabel());
  const {x,y}=hover||currentTarget(), t=tile(x,y);
- const surface=t?.debris?'Galerie bouchée · '+t.debris:t?.carvedSlope?(carvedPassage(x,y,s.player.z-1)?'Pente vers le haut':'Pente · débouché bloqué'):t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':carvedPassage(x,y,s.player.z)?'Pente vers le bas':t?.river?'Lit de la rivière':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'';
+ const slopeUp=carvedPassage(x,y,s.player.z-1), slopeDown=carvedPassage(x,y,s.player.z);
+ const ramp=slopeUp&&slopeDown?'Pentes vers le haut et le bas':slopeUp?'Pente vers le haut':slopeDown?'Pente vers le bas':'';
+ const surface=ramp||(t?.debris?'Galerie bouchée · '+t.debris:t?.carvedSlope?'Pente · débouché bloqué':t?.solid?'Mur':t?.ladder?'Échelle':t?.opening==='hole'?'Trou':t?.opening==='slope'?'Pente':t?.river?'Lit de la rivière':t?.tree?'Forêt':t?.plant?.kind==='crop'?t.plant.growth===3?'Culture mûre':'Culture '+t.plant.growth+'/3':t?.plant?'Jeune arbre '+t.plant.growth+'/5':t?.tilled?'Parcelle cultivée':'');
  $('target').textContent=t?x+1+' / '+(y+1)+' · '+(isDummy(x,y)?'Mannequin':t.ground+(surface?' · '+surface:'')+(t.water?' · '+(isOpen(t)?'Eau':'Humidité')+' '+t.water+'/2':'')+(s.player.z===0?' · alt. '+t.elevation:'')):'Bord de la carte';
  $('down').disabled=!verticalDestination(1);
  $('up').disabled=!verticalDestination(-1);
